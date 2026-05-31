@@ -61,28 +61,6 @@ class ThreadedTaskDispatcher:
         t.daemon = True
         t.start()
 
-    def handler_thread(self, thread_no):
-        while True:
-            with self.lock:
-                while not self.queue and self.stop_count == 0:
-                    # Mark ourselves as idle before waiting to be
-                    # woken up, then we will once again be active
-                    self.active_count -= 1
-                    self.queue_cv.wait()
-                    self.active_count += 1
-
-                if self.stop_count > 0:
-                    self.active_count -= 1
-                    self.stop_count -= 1
-                    self.threads.discard(thread_no)
-                    self.thread_exit_cv.notify()
-                    break
-
-                task = self.queue.popleft()
-            try:
-                task.service()
-            except BaseException:
-                self.logger.exception("Exception when servicing %r", task)
 
     def set_thread_count(self, count):
         with self.lock:
@@ -161,23 +139,7 @@ class Task:
             version = "1.0"
         self.version = version
 
-    def service(self):
-        try:
-            self.start()
-            self.execute()
-            self.finish()
-        except OSError:
-            self.close_on_finish = True
-            if self.channel.adj.log_socket_errors:
-                raise
 
-    @property
-    def has_body(self):
-        return not (
-            self.status.startswith("1")
-            or self.status.startswith("204")
-            or self.status.startswith("304")
-        )
 
     def set_close_on_finish(self) -> None:
         # if headers have not been written yet, tell the remote
@@ -282,15 +244,6 @@ class Task:
 
         return res.encode("latin-1")
 
-    def remove_content_length_header(self):
-        response_headers = []
-
-        for header_name, header_value in self.response_headers:
-            if header_name.lower() == "content-length":
-                continue  # pragma: nocover
-            response_headers.append((header_name, header_value))
-
-        self.response_headers = response_headers
 
     def start(self):
         self.start_time = time.time()
@@ -298,12 +251,6 @@ class Task:
     def execute(self):
         raise NotImplementedError  # pragma: no cover
 
-    def finish(self):
-        if not self.wrote_header:
-            self.write(b"")
-        if self.chunked_response:
-            # not self.write, it will chunk it!
-            self.channel.write_soon(b"0\r\n\r\n")
 
     def write(self, data):
         if not self.complete:
@@ -351,15 +298,6 @@ class ErrorTask(Task):
 
     complete = True
 
-    def execute(self):
-        ident = self.channel.server.adj.ident
-        e = self.request.error
-        status, headers, body = e.to_response(ident)
-        self.status = status
-        self.response_headers.extend(headers)
-        self.set_close_on_finish()
-        self.content_length = len(body)
-        self.write(body)
 
 
 class WSGITask(Task):
@@ -367,209 +305,7 @@ class WSGITask(Task):
 
     environ = None
 
-    def execute(self):
-        environ = self.get_environment()
-
-        def start_response(status, headers, exc_info=None):
-            if self.complete and not exc_info:
-                raise AssertionError(
-                    "start_response called a second time without providing exc_info."
-                )
-            if exc_info:
-                try:
-                    if self.wrote_header:
-                        # higher levels will catch and handle raised exception:
-                        # 1. "service" method in task.py
-                        # 2. "service" method in channel.py
-                        # 3. "handler_thread" method in task.py
-                        raise exc_info[1]
-                    else:
-                        # As per WSGI spec existing headers must be cleared
-                        self.response_headers = []
-                finally:
-                    exc_info = None
-
-            self.complete = True
-
-            if not isinstance(status, str):
-                raise AssertionError("status %s is not a string" % status)
-            if "\n" in status or "\r" in status:
-                raise ValueError(
-                    "carriage return/line feed character present in status"
-                )
-
-            self.status = status
-
-            # Prepare the headers for output
-            for k, v in headers:
-                if not isinstance(k, str):
-                    raise AssertionError(
-                        f"Header name {k!r} is not a string in {(k, v)!r}"
-                    )
-                if not isinstance(v, str):
-                    raise AssertionError(
-                        f"Header value {v!r} is not a string in {(k, v)!r}"
-                    )
-
-                if "\n" in v or "\r" in v:
-                    raise ValueError(
-                        "carriage return/line feed character present in header value"
-                    )
-                if "\n" in k or "\r" in k:
-                    raise ValueError(
-                        "carriage return/line feed character present in header name"
-                    )
-
-                kl = k.lower()
-                if kl == "content-length":
-                    self.content_length = int(v)
-                elif kl in hop_by_hop:
-                    raise AssertionError(
-                        '%s is a "hop-by-hop" header; it cannot be used by '
-                        "a WSGI application (see PEP 3333)" % k
-                    )
-
-            self.response_headers.extend(headers)
-
-            # Return a method used to write the response data.
-            return self.write
-
-        # Call the application to handle the request and write a response
-        app_iter = self.channel.server.application(environ, start_response)
-
-        can_close_app_iter = True
-        try:
-            if isinstance(app_iter, ReadOnlyFileBasedBuffer):
-                cl = self.content_length
-                size = app_iter.prepare(cl)
-                if size:
-                    if cl != size:
-                        if cl is not None:
-                            self.remove_content_length_header()
-                        self.content_length = size
-                    self.write(b"")  # generate headers
-                    # if the write_soon below succeeds then the channel will
-                    # take over closing the underlying file via the channel's
-                    # _flush_some or handle_close so we intentionally avoid
-                    # calling close in the finally block
-                    self.channel.write_soon(app_iter)
-                    can_close_app_iter = False
-                    return
-
-            first_chunk_len = None
-            for chunk in app_iter:
-                if first_chunk_len is None:
-                    first_chunk_len = len(chunk)
-                    # Set a Content-Length header if one is not supplied.
-                    # start_response may not have been called until first
-                    # iteration as per PEP, so we must reinterrogate
-                    # self.content_length here
-                    if self.content_length is None:
-                        app_iter_len = None
-                        if hasattr(app_iter, "__len__"):
-                            app_iter_len = len(app_iter)
-                        if app_iter_len == 1:
-                            self.content_length = first_chunk_len
-                # transmit headers only after first iteration of the iterable
-                # that returns a non-empty bytestring (PEP 3333)
-                if chunk:
-                    self.write(chunk)
-
-            cl = self.content_length
-            if cl is not None:
-                if self.content_bytes_written != cl and self.request.command != "HEAD":
-                    # close the connection so the client isn't sitting around
-                    # waiting for more data when there are too few bytes
-                    # to service content-length
-                    self.set_close_on_finish()
-                    if self.request.command != "HEAD":
-                        self.logger.warning(
-                            "application returned too few bytes (%s) "
-                            "for specified Content-Length (%s) via app_iter",
-                            self.content_bytes_written,
-                            cl,
-                        )
-        finally:
-            if can_close_app_iter and hasattr(app_iter, "close"):
-                app_iter.close()
 
     def get_environment(self):
         """Returns a WSGI environment."""
-        environ = self.environ
-        if environ is not None:
-            # Return the cached copy.
-            return environ
-
-        request = self.request
-        path = request.path
-        channel = self.channel
-        server = channel.server
-        url_prefix = server.adj.url_prefix
-
-        if path.startswith("/"):
-            # strip extra slashes at the beginning of a path that starts
-            # with any number of slashes
-            path = "/" + path.lstrip("/")
-
-        if url_prefix:
-            # NB: url_prefix is guaranteed by the configuration machinery to
-            # be either the empty string or a string that starts with a single
-            # slash and ends without any slashes
-            if path == url_prefix:
-                # if the path is the same as the url prefix, the SCRIPT_NAME
-                # should be the url_prefix and PATH_INFO should be empty
-                path = ""
-            else:
-                # if the path starts with the url prefix plus a slash,
-                # the SCRIPT_NAME should be the url_prefix and PATH_INFO should
-                # the value of path from the slash until its end
-                url_prefix_with_trailing_slash = url_prefix + "/"
-                if path.startswith(url_prefix_with_trailing_slash):
-                    path = path[len(url_prefix) :]
-
-        environ = {
-            "REMOTE_ADDR": channel.addr[0],
-            # Nah, we aren't actually going to look up the reverse DNS for
-            # REMOTE_ADDR, but we will happily set this environment variable
-            # for the WSGI application. Spec says we can just set this to
-            # REMOTE_ADDR, so we do.
-            "REMOTE_HOST": channel.addr[0],
-            # try and set the REMOTE_PORT to something useful, but maybe None
-            "REMOTE_PORT": str(channel.addr[1]),
-            "REQUEST_METHOD": request.command.upper(),
-            "SERVER_PORT": str(server.effective_port),
-            "SERVER_NAME": server.server_name,
-            "SERVER_SOFTWARE": server.adj.ident,
-            "SERVER_PROTOCOL": "HTTP/%s" % self.version,
-            "SCRIPT_NAME": url_prefix,
-            "PATH_INFO": path,
-            "REQUEST_URI": request.request_uri,
-            "QUERY_STRING": request.query,
-            "wsgi.url_scheme": request.url_scheme,
-            # the following environment variables are required by the WSGI spec
-            "wsgi.version": (1, 0),
-            # apps should use the logging module
-            "wsgi.errors": sys.stderr,
-            "wsgi.multithread": True,
-            "wsgi.multiprocess": False,
-            "wsgi.run_once": False,
-            "wsgi.input": request.get_body_stream(),
-            "wsgi.file_wrapper": ReadOnlyFileBasedBuffer,
-            "wsgi.input_terminated": True,  # wsgi.input is EOF terminated
-        }
-
-        for key, value in dict(request.headers).items():
-            mykey = rename_headers.get(key, None)
-            if mykey is None:
-                mykey = "HTTP_" + key
-            if mykey not in environ:
-                environ[mykey] = value
-
-        # Insert a callable into the environment that allows the application to
-        # check if the client disconnected. Only works with
-        # channel_request_lookahead larger than 0.
-        environ["waitress.client_disconnected"] = self.channel.check_client_disconnected
-
-        # cache the environ for this request
-        self.environ = environ
-        return environ
+        pass

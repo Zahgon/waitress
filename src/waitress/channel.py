@@ -77,15 +77,8 @@ class HTTPChannel(wasyncore.dispatcher):
         may occasionally check if the client has disconnected and interrupt
         execution.
         """
+        pass
 
-        return not self.connected
-
-    def writable(self):
-        # if there's data in the out buffer or we've been instructed to close
-        # the channel (possibly by our server maintenance logic), run
-        # handle_write
-
-        return self.total_outbufs_len > 0 or self.will_close or self.close_when_flushed
 
     def handle_write(self):
         # Precondition: there's data in the out buffer to be sent, or
@@ -137,21 +130,6 @@ class HTTPChannel(wasyncore.dispatcher):
 
         return (False, False)
 
-    def readable(self):
-        # We might want to read more requests. We can only do this if:
-        # 1. We're not already about to close the connection.
-        # 2. We're not waiting to flush remaining data before closing the
-        #    connection
-        # 3. There are not too many tasks already queued (if lookahead is enabled)
-        # 4. There's no data in the output buffer that needs to be sent
-        #    before we potentially create a new task.
-
-        return not (
-            self.will_close
-            or self.close_when_flushed
-            or len(self.requests) > self.adj.channel_request_lookahead
-            or self.total_outbufs_len
-        )
 
     def handle_read(self):
         try:
@@ -244,18 +222,6 @@ class HTTPChannel(wasyncore.dispatcher):
 
         return True
 
-    def _flush_some_if_lockable(self, do_close=True):
-        # Since our task may be appending to the outbuf, we try to acquire
-        # the lock, but we don't block if we can't.
-
-        if self.outbuf_lock.acquire(False):
-            try:
-                self._flush_some(do_close=do_close)
-
-                if self.total_outbufs_len < self.adj.outbuf_high_watermark:
-                    self.outbuf_lock.notify()
-            finally:
-                self.outbuf_lock.release()
 
     def _flush_some(self, do_close=True):
         # Send as much data as possible to our client
@@ -325,8 +291,7 @@ class HTTPChannel(wasyncore.dispatcher):
 
         This hook keeps track of opened channels.
         """
-        wasyncore.dispatcher.add_channel(self, map)
-        self.server.active_channels[self._fileno] = self
+        pass
 
     def del_channel(self, map=None):
         """See wasyncore.dispatcher
@@ -419,101 +384,7 @@ class HTTPChannel(wasyncore.dispatcher):
     def service(self):
         """Execute one request. If there are more, we add another task to the
         server at the end."""
-
-        request = self.requests[0]
-
-        if request.error:
-            task = self.error_task_class(self, request)
-        else:
-            task = self.task_class(self, request)
-
-        try:
-            if self.connected:
-                task.service()
-            else:
-                task.close_on_finish = True
-        except ClientDisconnected:
-            self.logger.info("Client disconnected while serving %s" % task.request.path)
-            task.close_on_finish = True
-        except Exception:
-            self.logger.exception("Exception while serving %s" % task.request.path)
-
-            if not task.wrote_header:
-                if self.adj.expose_tracebacks:
-                    body = traceback.format_exc()
-                else:
-                    body = "The server encountered an unexpected internal server error"
-                req_version = request.version
-                req_headers = request.headers
-                err_request = self.parser_class(self.adj)
-                err_request.error = InternalServerError(body)
-                # copy some original request attributes to fulfill
-                # HTTP 1.1 requirements
-                err_request.version = req_version
-                try:
-                    err_request.headers["CONNECTION"] = req_headers["CONNECTION"]
-                except KeyError:
-                    pass
-                task = self.error_task_class(self, err_request)
-                try:
-                    task.service()  # must not fail
-                except ClientDisconnected:
-                    task.close_on_finish = True
-            else:
-                task.close_on_finish = True
-
-        if task.close_on_finish:
-            with self.requests_lock:
-                self.close_when_flushed = True
-
-                for request in self.requests:
-                    request.close()
-                self.requests = []
-        else:
-            # before processing a new request, ensure there is not too
-            # much data in the outbufs waiting to be flushed
-            # NB: currently readable() returns False while we are
-            # flushing data so we know no new requests will come in
-            # that we need to account for, otherwise it'd be better
-            # to do this check at the start of the request instead of
-            # at the end to account for consecutive service() calls
-
-            if len(self.requests) > 1:
-                self._flush_outbufs_below_high_watermark()
-
-            # this is a little hacky but basically it's forcing the
-            # next request to create a new outbuf to avoid sharing
-            # outbufs across requests which can cause outbufs to
-            # not be deallocated regularly when a connection is open
-            # for a long time
-
-            if self.current_outbuf_count > 0:
-                self.current_outbuf_count = self.adj.outbuf_high_watermark
-
-            request.close()
-
-            # Add new task to process the next request
-            with self.requests_lock:
-                self.requests.pop(0)
-
-                if self.connected and self.requests:
-                    self.server.add_task(self)
-                elif (
-                    self.connected
-                    and self.request is not None
-                    and self.request.expect_continue
-                    and self.request.headers_finished
-                    and not self.sent_continue
-                ):
-                    # A request waits for a signal to continue, but we could
-                    # not send it until now because requests were being
-                    # processed and the output needs to be kept in order
-                    self.send_continue()
-
-        if self.connected:
-            self.server.pull_trigger()
-
-        self.last_activity = time.time()
+        pass
 
     def cancel(self):
         """Cancels all pending / active requests"""

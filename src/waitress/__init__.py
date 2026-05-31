@@ -19,9 +19,6 @@ def serve(app, **kw):
         server.run()
 
 
-def serve_paste(app, global_conf, **kw):
-    serve(app, **kw)
-    return 0
 
 
 def profile(cmd, globals, locals, sort_order, callers):  # pragma: no cover

@@ -51,8 +51,6 @@ class FixedStreamReceiver:
 
             return datalen
 
-    def getfile(self):
-        return self.buf.getfile()
 
     def getbuf(self):
         return self.buf
@@ -190,8 +188,6 @@ class ChunkedReceiver:
 
         return orig_size
 
-    def getfile(self):
-        return self.buf.getfile()
 
     def getbuf(self):
         return self.buf

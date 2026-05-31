@@ -34,58 +34,33 @@ def asbool(s):
     return the boolean value ``False``.  If ``s`` is the value ``None``,
     return ``False``.  If ``s`` is already one of the boolean values ``True``
     or ``False``, return it."""
-    if s is None:
-        return False
-    if isinstance(s, bool):
-        return s
-    s = str(s).strip()
-    return s.lower() in truthy
+    pass
 
 
 def asoctal(s):
     """Convert the given octal string to an actual number."""
-    return int(s, 8)
+    pass
 
 
-def aslist_cronly(value):
-    if isinstance(value, str):
-        value = filter(None, [x.strip() for x in value.splitlines()])
-    return list(value)
 
 
 def aslist(value):
     """Return a list of strings, separating the input based on newlines
     and, if flatten=True (the default), also split on spaces within
     each line."""
-    values = aslist_cronly(value)
-    result = []
-    for value in values:
-        subvalues = value.split()
-        result.extend(subvalues)
-    return result
+    pass
 
 
-def asset(value):
-    return set(aslist(value))
 
 
-def slash_fixed_str(s):
-    s = s.strip()
-    if s:
-        # always have a leading slash, replace any number of leading slashes
-        # with a single slash, and strip any trailing slashes
-        s = "/" + s.lstrip("/").rstrip("/")
-    return s
 
 
-def str_iftruthy(s):
-    return str(s) if s else None
 
 
 def as_socket_list(sockets):
     """Checks if the elements in the list are of type socket and
     removes them if not."""
-    return [sock for sock in sockets if isinstance(sock, socket.socket)]
+    pass
 
 
 class _str_marker(str):
@@ -518,25 +493,3 @@ class Adjustments:
 
         return kw
 
-    @classmethod
-    def check_sockets(cls, sockets):
-        has_unix_socket = False
-        has_inet_socket = False
-        has_unsupported_socket = False
-        for sock in sockets:
-            if (
-                sock.family == socket.AF_INET or sock.family == socket.AF_INET6
-            ) and sock.type == socket.SOCK_STREAM:
-                has_inet_socket = True
-            elif (
-                hasattr(socket, "AF_UNIX")
-                and sock.family == socket.AF_UNIX
-                and sock.type == socket.SOCK_STREAM
-            ):
-                has_unix_socket = True
-            else:
-                has_unsupported_socket = True
-        if has_unix_socket and has_inet_socket:
-            raise ValueError("Internet and UNIX sockets may not be mixed.")
-        if has_unsupported_socket:
-            raise ValueError("Only Internet or UNIX stream sockets may be used.")

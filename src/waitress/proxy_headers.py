@@ -33,35 +33,6 @@ def proxy_headers_middleware(
     log_untrusted=False,
     logger=logger,
 ):
-    def translate_proxy_headers(environ, start_response):
-        untrusted_headers = PROXY_HEADERS
-        remote_peer = environ["REMOTE_ADDR"]
-        if trusted_proxy == "*" or remote_peer == trusted_proxy:
-            try:
-                untrusted_headers = parse_proxy_headers(
-                    environ,
-                    trusted_proxy_count=trusted_proxy_count,
-                    trusted_proxy_headers=trusted_proxy_headers,
-                    logger=logger,
-                )
-            except MalformedProxyHeader as ex:
-                logger.warning(
-                    'Malformed proxy header "%s" from "%s": %s value: %s',
-                    ex.header,
-                    remote_peer,
-                    ex.reason,
-                    ex.value,
-                )
-                error = BadRequest(f'Header "{ex.header}" malformed.')
-                return error.wsgi_response(environ, start_response)
-
-        # Clear out the untrusted proxy headers
-        if clear_untrusted:
-            clear_untrusted_headers(
-                environ, untrusted_headers, log_warning=log_untrusted, logger=logger
-            )
-
-        return app(environ, start_response)
 
     return translate_proxy_headers
 

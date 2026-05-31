@@ -80,26 +80,7 @@ class FileBasedBuffer:
     def newfile(self):
         raise NotImplementedError()
 
-    def prune(self):
-        file = self.file
-        if self.remain == 0:
-            read_pos = file.tell()
-            file.seek(0, 2)
-            sz = file.tell()
-            file.seek(read_pos)
-            if sz == 0:
-                # Nothing to prune.
-                return
-        nf = self.newfile()
-        while True:
-            data = file.read(COPY_BYTES)
-            if not data:
-                break
-            nf.write(data)
-        self.file = nf
 
-    def getfile(self):
-        return self.file
 
     def close(self):
         if hasattr(self.file, "close"):
@@ -111,10 +92,6 @@ class TempfileBasedBuffer(FileBasedBuffer):
     def __init__(self, from_buffer=None):
         FileBasedBuffer.__init__(self, self.newfile(), from_buffer)
 
-    def newfile(self):
-        from tempfile import TemporaryFile
-
-        return TemporaryFile("w+b")
 
 
 class BytesIOBasedBuffer(FileBasedBuffer):
@@ -125,14 +102,8 @@ class BytesIOBasedBuffer(FileBasedBuffer):
             # Shortcut. :-)
             self.file = BytesIO()
 
-    def newfile(self):
-        return BytesIO()
 
 
-def _is_seekable(fp):
-    if hasattr(fp, "seekable"):
-        return fp.seekable()
-    return hasattr(fp, "seek") and hasattr(fp, "tell")
 
 
 class ReadOnlyFileBasedBuffer(FileBasedBuffer):
@@ -152,18 +123,6 @@ class ReadOnlyFileBasedBuffer(FileBasedBuffer):
             self.seek = self.file.seek
             self.tell = self.file.tell
 
-    def prepare(self, size=None):
-        if _is_seekable(self.file):
-            start_pos = self.file.tell()
-            self.file.seek(0, 2)
-            end_pos = self.file.tell()
-            self.file.seek(start_pos)
-            fsize = end_pos - start_pos
-            if size is None:
-                self.remain = fsize
-            else:
-                self.remain = min(fsize, size)
-        return self.remain
 
     def get(self, numbytes=-1, skip=False):
         # never read more than self.remain (it can be user-specified)
@@ -182,11 +141,6 @@ class ReadOnlyFileBasedBuffer(FileBasedBuffer):
     def __iter__(self):  # called by task if self.filelike has no seek/tell
         return self
 
-    def next(self):
-        val = self.file.read(self.block_size)
-        if not val:
-            raise StopIteration
-        return val
 
     __next__ = next  # py3
 
@@ -300,24 +254,8 @@ class OverflowableBuffer:
         A potentially expensive operation that removes all data
         already retrieved from the buffer.
         """
-        buf = self.buf
-        if buf is None:
-            self.strbuf = b""
-            return
-        buf.prune()
-        if self.overflowed:
-            # use buf.__len__ rather than len(buf) FBO of not getting
-            # OverflowError on Python 2
-            sz = buf.__len__()
-            if sz < self.overflow:
-                # Revert to a faster buffer.
-                self._set_small_buffer()
+        pass
 
-    def getfile(self):
-        buf = self.buf
-        if buf is None:
-            buf = self._create_buffer()
-        return buf.getfile()
 
     def close(self):
         buf = self.buf

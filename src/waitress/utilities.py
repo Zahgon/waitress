@@ -114,20 +114,6 @@ rfc822_date = join(
 rfc822_reg = re.compile(rfc822_date)
 
 
-def unpack_rfc822(m):
-    g = m.group
-
-    return (
-        int(g(4)),  # year
-        monmap[g(3)],  # month
-        int(g(2)),  # day
-        int(g(5)),  # hour
-        int(g(6)),  # minute
-        int(g(7)),  # second
-        0,
-        0,
-        0,
-    )
 
 
 # rfc850 format
@@ -145,24 +131,6 @@ rfc850_reg = re.compile(rfc850_date)
 
 
 # they actually unpack the same way
-def unpack_rfc850(m):
-    g = m.group
-    yr = g(4)
-
-    if len(yr) == 2:
-        yr = "19" + yr
-
-    return (
-        int(yr),  # year
-        monmap[g(3)],  # month
-        int(g(2)),  # day
-        int(g(5)),  # hour
-        int(g(6)),  # minute
-        int(g(7)),  # second
-        0,
-        0,
-        0,
-    )
 
 
 # parsdate.parsedate - ~700/sec.
@@ -200,21 +168,6 @@ def build_http_date(when):
     )
 
 
-def parse_http_date(d):
-    d = d.lower()
-    m = rfc850_reg.match(d)
-
-    if m and m.end() == len(d):
-        retval = int(calendar.timegm(unpack_rfc850(m)))
-    else:
-        m = rfc822_reg.match(d)
-
-        if m and m.end() == len(d):
-            retval = int(calendar.timegm(unpack_rfc822(m)))
-        else:
-            return 0
-
-    return retval
 
 
 def undquote(value):

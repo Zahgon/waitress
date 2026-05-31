@@ -254,43 +254,11 @@ class BaseWSGIServer(wasyncore.dispatcher):
     def getsockname(self):
         raise NotImplementedError  # pragma: no cover
 
-    def accept_connections(self):
-        self.accepting = True
-        self.socket.listen(self.adj.backlog)  # Get around asyncore NT limit
 
     def add_task(self, task):
         self.task_dispatcher.add_task(task)
 
-    def readable(self):
-        now = time.time()
-        if now >= self.next_channel_cleanup:
-            self.next_channel_cleanup = now + self.adj.cleanup_interval
-            self.maintenance(now)
 
-        if self.accepting:
-            if (
-                not self.in_connection_overflow
-                and len(self._map) >= self.adj.connection_limit
-            ):
-                self.in_connection_overflow = True
-                self.logger.warning(
-                    "total open connections reached the connection limit, "
-                    "no longer accepting new connections"
-                )
-            elif (
-                self.in_connection_overflow
-                and len(self._map) < self.adj.connection_limit
-            ):
-                self.in_connection_overflow = False
-                self.logger.info(
-                    "total open connections dropped below the connection limit, "
-                    "listening again"
-                )
-            return not self.in_connection_overflow
-        return False
-
-    def writable(self):
-        return False
 
     def handle_read(self):
         pass
@@ -345,10 +313,7 @@ class BaseWSGIServer(wasyncore.dispatcher):
 
         The timeout is configured through adj.channel_timeout (seconds).
         """
-        cutoff = now - self.adj.channel_timeout
-        for channel in self.active_channels.values():
-            if (not channel.requests) and channel.last_activity < cutoff:
-                channel.will_close = True
+        pass
 
     def print_listen(self, format_str):  # pragma: no cover
         self.log_info(format_str.format(self.effective_host, self.effective_port))
@@ -359,9 +324,6 @@ class BaseWSGIServer(wasyncore.dispatcher):
 
 
 class TcpWSGIServer(BaseWSGIServer):
-    def bind_server_socket(self):
-        _, _, _, sockaddr = self.sockinfo
-        self.bind(sockaddr)
 
     def getsockname(self):
         # Return the IP address, port as numeric
@@ -403,11 +365,6 @@ if hasattr(socket, "AF_UNIX"):
                 **kw,
             )
 
-        def bind_server_socket(self):
-            cleanup_unix_socket(self.adj.unix_socket)
-            self.bind(self.adj.unix_socket)
-            if os.path.exists(self.adj.unix_socket):
-                os.chmod(self.adj.unix_socket, self.adj.unix_socket_perms)
 
         def getsockname(self):
             return ("unix", self.socket.getsockname())

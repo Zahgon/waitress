@@ -112,115 +112,12 @@ def write(obj):
         obj.handle_error()
 
 
-def _exception(obj):
-    try:
-        obj.handle_expt_event()
-    except _reraised_exceptions:
-        raise
-    except:
-        obj.handle_error()
 
 
-def readwrite(obj, flags):
-    try:
-        if flags & select.POLLIN:
-            obj.handle_read_event()
-        if flags & select.POLLOUT:
-            obj.handle_write_event()
-        if flags & select.POLLPRI:
-            obj.handle_expt_event()
-        if flags & (select.POLLHUP | select.POLLERR | select.POLLNVAL):
-            obj.handle_close()
-    except OSError as e:
-        if e.args[0] not in _DISCONNECTED:
-            obj.handle_error()
-        else:
-            obj.handle_close()
-    except _reraised_exceptions:
-        raise
-    except:
-        obj.handle_error()
 
 
-def poll(timeout=0.0, map=None):
-    if map is None:  # pragma: no cover
-        map = socket_map
-    if map:
-        r = []
-        w = []
-        e = []
-        for fd, obj in list(map.items()):  # list() call FBO py3
-            is_r = obj.readable()
-            is_w = obj.writable()
-            if is_r:
-                r.append(fd)
-            # accepting sockets should not be writable
-            if is_w and not obj.accepting:
-                w.append(fd)
-            if is_r or is_w:
-                e.append(fd)
-        if [] == r == w == e:
-            time.sleep(timeout)
-            return
-
-        try:
-            r, w, e = select.select(r, w, e, timeout)
-        except OSError as err:
-            if err.args[0] != EINTR:
-                raise
-            else:
-                return
-
-        for fd in r:
-            obj = map.get(fd)
-            if obj is None:  # pragma: no cover
-                continue
-            read(obj)
-
-        for fd in w:
-            obj = map.get(fd)
-            if obj is None:  # pragma: no cover
-                continue
-            write(obj)
-
-        for fd in e:
-            obj = map.get(fd)
-            if obj is None:  # pragma: no cover
-                continue
-            _exception(obj)
 
 
-def poll2(timeout=0.0, map=None):
-    # Use the poll() support added to the select module in Python 2.0
-    if map is None:  # pragma: no cover
-        map = socket_map
-    if timeout is not None:
-        # timeout is in milliseconds
-        timeout = int(timeout * 1000)
-    pollster = select.poll()
-    if map:
-        for fd, obj in list(map.items()):
-            flags = 0
-            if obj.readable():
-                flags |= select.POLLIN | select.POLLPRI
-            # accepting sockets should not be writable
-            if obj.writable() and not obj.accepting:
-                flags |= select.POLLOUT
-            if flags:
-                pollster.register(fd, flags)
-
-        try:
-            r = pollster.poll(timeout)
-        except OSError as err:
-            if err.args[0] != EINTR:
-                raise
-            r = []
-
-        for fd, flags in r:
-            obj = map.get(fd)
-            if obj is None:  # pragma: no cover
-                continue
-            readwrite(obj, flags)
 
 
 poll3 = poll2  # Alias for backward compatibility
@@ -310,11 +207,6 @@ class dispatcher:
 
     __str__ = __repr__
 
-    def add_channel(self, map=None):
-        # self.log_info('adding channel %s' % self)
-        if map is None:
-            map = self._map
-        map[self._fileno] = self
 
     def del_channel(self, map=None):
         fd = self._fileno
@@ -325,27 +217,8 @@ class dispatcher:
             del map[fd]
         self._fileno = None
 
-    def create_socket(self, family=socket.AF_INET, type=socket.SOCK_STREAM):
-        self.family_and_type = family, type
-        sock = socket.socket(family, type)
-        sock.setblocking(False)
-        self.set_socket(sock)
 
-    def set_socket(self, sock, map=None):
-        self.socket = sock
-        self._fileno = sock.fileno()
-        self.add_channel(map)
 
-    def set_reuse_addr(self):
-        # try to re-use a server port if possible
-        try:
-            self.socket.setsockopt(
-                socket.SOL_SOCKET,
-                socket.SO_REUSEADDR,
-                self.socket.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR) | 1,
-            )
-        except OSError:
-            pass
 
     # ==================================================
     # predicates for select()
@@ -353,21 +226,12 @@ class dispatcher:
     # to pass to select().
     # ==================================================
 
-    def readable(self) -> bool:
-        return True
 
-    def writable(self) -> bool:
-        return True
 
     # ==================================================
     # socket object methods.
     # ==================================================
 
-    def listen(self, num):
-        self.accepting = True
-        if os.name == "nt" and num > 5:  # pragma: no cover
-            num = 5
-        return self.socket.listen(num)
 
     def bind(self, addr):
         self.addr = addr
@@ -479,24 +343,6 @@ class dispatcher:
                 self.handle_connect_event()
         self.handle_write()
 
-    def handle_expt_event(self):
-        # handle_expt_event() is called if there might be an error on the
-        # socket, or if there is OOB data
-        # check for the error condition first
-        err = (
-            self.socket.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
-            if self.socket is not None
-            else 1
-        )
-        if err != 0:
-            # we can get here when select.select() says that there is an
-            # exceptional condition on the socket
-            # since there is an error, we'll go ahead and close the socket
-            # like we would in a subclassed handle_read() that received no
-            # data
-            self.handle_close()
-        else:
-            self.handle_expt()
 
     def handle_error(self):
         nil, t, v, tbinfo = self.compact_traceback()
@@ -514,8 +360,6 @@ class dispatcher:
         )
         self.handle_close()
 
-    def handle_expt(self):
-        self.log_info("unhandled incoming priority event", "warning")
 
     def handle_read(self):
         self.log_info("unhandled read event", "warning")
@@ -610,8 +454,6 @@ if os.name == "posix":
             self.fd = -1
             os.close(fd)
 
-        def fileno(self):
-            return self.fd
 
     class file_dispatcher(dispatcher):
         def __init__(self, fd, map=None):
@@ -625,7 +467,3 @@ if os.name == "posix":
             # set it to non-blocking mode
             os.set_blocking(fd, False)
 
-        def set_file(self, fd):
-            self.socket = file_wrapper(fd)
-            self._fileno = self.socket.fileno()
-            self.add_channel()

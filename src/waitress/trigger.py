@@ -67,11 +67,7 @@ class _triggerbase:
         # regardless of which thread pulls the trigger.
         self.thunks = []
 
-    def readable(self):
-        return True
 
-    def writable(self):
-        return False
 
     def handle_connect(self):
         pass
